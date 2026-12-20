@@ -1,5 +1,6 @@
-use std::{env, io::Write, process::exit};
-use serde::{Serialize , Deserialize};
+use std::{env, io::{self, Write}, process::exit, time::Duration};
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize, text::Span};
+use serde::{Deserialize, Serialize, de::IntoDeserializer};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
 {  
@@ -15,7 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     };
     let _task = _client.make_tcp_con();
     println!("Made Connection with TMBD servers");
-    let mut query = String::new();
+    let query: String;
     let args: Vec<_> = env::args().collect();
     if args.len() > 1
     {
@@ -29,10 +30,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
     else {println!("By the time of completion of user input ,the request wasnt fullfilled");};
     let a= _client.query(query);
+
     println!("Fired off query to Server");
     let mut b = Helpers::parse_data(a.await??.text().await?)?;
     b.fill_url();
-    b.print();
+    let  mut _pages = Pages::new(&b);
+    ratatui::run(|terminal|  _pages.run(terminal))?;
     Ok(())
 }
 
@@ -136,5 +139,125 @@ impl Data
             println!("{}" ,&i.url);
         }
         self.total_results = self.results.len() as i32;
+    }
+}
+
+struct Pages<'a>
+{
+    data : &'a Data,
+    page : i32,
+    max_page: i32,
+    show_desc : bool,
+    quit: bool,
+    disable_tools : bool
+}
+impl<'a>Pages<'a>
+{
+    fn new(data : &'a Data) -> Self
+    {
+        Self{
+            data:   data,
+            page :  0,
+            max_page: data.results.len() as i32,
+            show_desc: false,
+            quit: false,
+            disable_tools : false
+        }
+    }
+    fn run(self : &mut Self , term :&mut  DefaultTerminal) -> Result<(), Box<dyn std::error::Error>>
+    {
+        while !self.quit
+        {
+            let _ = term.draw(|callback|{self.draw(callback);});
+            self.handle()?;
+        };
+        Ok(())
+    }
+
+    fn handle(self : &mut Self ) -> io::Result<()>
+    {
+        match crossterm::event::read()?
+        {
+            crossterm::event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press => 
+            {
+                self.handle_key(key_event)?;
+            },
+            _ => {}
+        }
+        Ok(())
+    }
+    fn handle_key(self : &mut Self,e: KeyEvent) -> Result<() ,std::io::Error>
+    {
+        match e.code
+        {
+            KeyCode::Char('q') => 
+            {
+                if event::poll(Duration::from_secs(1))?
+                {
+                    self.quit = true;
+                }
+            }
+            KeyCode::Left =>
+            {
+                if self.page == 0
+                {
+                    self.page = self.max_page;
+                }
+                self.page -= 1;
+            }
+            KeyCode::Right =>
+            {
+                if self.page == self.max_page - 1
+                {
+                    self.page = -1;
+                }
+                self.page+=1;
+            }
+            KeyCode::Char('d') =>
+            {
+                self.show_desc = !self.show_desc;
+            }
+            KeyCode::Down =>
+            {
+                self.show_desc = true;
+            }
+            KeyCode::Up => self.show_desc = false,
+            KeyCode::Char('h') =>self.disable_tools = !self.disable_tools,
+            _ => ()
+        }
+        Ok(())
+    }
+    fn draw(self : &Self , frame : &mut Frame)
+    {
+        let page = &self.data.results[self.page as usize];
+        let _title = &page.title;
+        let _overview = &page.overview;
+        let id = &page.id;
+        let uri = &page.url;
+
+        let title = ratatui::style::Stylize::red(ratatui::style::Stylize::bold(ratatui::text::Span::from(_title).into_centered_line()));
+        let bottom: ratatui::prelude::Line<'_> = match self.disable_tools 
+        {
+            false => {
+                ratatui::text::Line::from(vec![
+                    Span::from(" Prev ").bold(),
+                    Span::from(" <Left> ").bold().green(),
+                    Span::from(" Hide desc ").yellow(),
+                    Span::from(" <Up> ").bold(),
+                    Span::from(format!(" Page: {} " , self.page +1 )).red(),
+                    Span::from(" <Down> ").bold(),
+                    Span::from(" Show desc").yellow(),
+                    Span::from("< <Right> ").bold().green(),
+                    Span::from(" Next ").bold()
+                ])
+            }
+            true => {
+                ratatui::text::Line::from(vec![
+                    Span::from(" <Left> ").bold().green(),
+                    Span::from(format!(" Page: {} " , self.page +1 )).red(),
+                    Span::from("< <Right> ").bold().green(),
+                ])
+            },
+        };
     }
 }
