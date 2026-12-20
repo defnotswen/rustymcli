@@ -1,10 +1,11 @@
 use std::{env, io::{self, Write}, process::exit, time::Duration};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize, text::Span};
-use serde::{Deserialize, Serialize, de::IntoDeserializer};
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize, text::{Line, Span, Text}, widgets::{Block, Paragraph}}; 
+use serde::{Deserialize, Serialize};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
 {  
     println!("Starting app");
+    let mut debug  = false;
     let _client = match Helpers::new() {
         Ok(h) => h,
         Err(e) => 
@@ -21,21 +22,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     if args.len() > 1
     {
         query = args[1].clone();
+        if args[2] == "--debug"
+        {
+            debug = true;
+        }
     }
     else {
         print!("Enter query: ");
         std::io::stdout().flush()?;
         query = Helpers::input()?;
     }
+
     if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
     else {println!("By the time of completion of user input ,the request wasnt fullfilled");};
     let a= _client.query(query);
 
     println!("Fired off query to Server");
     let mut b = Helpers::parse_data(a.await??.text().await?)?;
-    b.fill_url();
-    let  mut _pages = Pages::new(&b);
-    ratatui::run(|terminal|  _pages.run(terminal))?;
+    b.fill_url(debug);
+    println!("Finished filling in URL's for Data");
+    let mut pages = Pages::new(&b);
+    let _ = ratatui::run(|terminal| pages.run(terminal));
     Ok(())
 }
 
@@ -117,16 +124,7 @@ struct Data
 
 impl Data
 {
-    fn print(self : Self)
-    {
-        for i in self.results
-        {
-            print!("Title: {} \nID: {} \nOverview: {} \nUrl: {}" , i.title , i.id , i.overview , i.url);
-            std::io::stdout().flush().unwrap();
-            println!("\n\n");
-        }
-    }
-    fn fill_url(self : &mut Self)
+    fn fill_url(self : &mut Self , debug : bool)
     {
         let base_uri = "https://stellar.rip/en/watch/embed/";
         for i in &mut self.results
@@ -139,6 +137,15 @@ impl Data
             println!("{}" ,&i.url);
         }
         self.total_results = self.results.len() as i32;
+        if debug
+        {
+            for i in &self.results
+            {
+                print!("Title: {} \nID: {} \nOverview: {} \nUrl: {}" , i.title , i.id , i.overview , i.url);
+                std::io::stdout().flush().unwrap();
+                println!("\n\n");
+            }
+        }
     }
 }
 
@@ -227,17 +234,18 @@ impl<'a>Pages<'a>
         }
         Ok(())
     }
-    fn draw(self : &Self , frame : &mut Frame)
+    fn draw(self : &mut Self ,callack : &mut Frame )
     {
         let page = &self.data.results[self.page as usize];
-        let _title = &page.title;
+        let _title = &page.title.clone();
         let _overview = &page.overview;
-        let id = &page.id;
+        let _id = &page.id;
         let uri = &page.url;
-
-        let title = ratatui::style::Stylize::red(ratatui::style::Stylize::bold(ratatui::text::Span::from(_title).into_centered_line()));
-        let bottom: ratatui::prelude::Line<'_> = match self.disable_tools 
+        let _mtype = page.media_type.to_uppercase();
+        let title = ratatui::style::Stylize::red(ratatui::style::Stylize::bold(ratatui::text::Span::from(_title.clone().magenta()).into_centered_line()));
+        let bottom: ratatui::prelude::Line<'_> = match self.disable_tools
         {
+
             false => {
                 ratatui::text::Line::from(vec![
                     Span::from(" Prev ").bold(),
@@ -259,5 +267,36 @@ impl<'a>Pages<'a>
                 ])
             },
         };
+        let block = Block::bordered().title(title.centered()).title_bottom(bottom.centered()).border_set(ratatui::symbols::border::HEAVY_DOUBLE_DASHED);
+        
+        let mut _text = vec!
+            [
+                Line::from(vec!
+                    [
+                        Span::from("Title: ").bold(),
+                        Span::from(_title)
+                    ])
+                ,
+                Line::from(vec!
+                    [
+                        Span::from("ID: ").bold(),
+                        Span::from(_title)
+                    ])
+            ];
+        if self.show_desc
+        {
+            _text.push(
+                Line::from(vec![Span::from("Overview: ").bold() , Span::from(_overview).light_red()])
+            );
+        }
+        else {
+            _text.push(
+                Line::from(vec![Span::from("Overview: ").bold() , Span::from(" Press ").yellow() , Span::from("H").light_red() , Span::from(" For seeing tooltips! ").yellow()
+                ]).dim()
+            );
+        }
+        _text.push(Line::from(vec![Span::from("URL: ").bold() , Span::from(uri).red().underlined()]));
+        let para = Paragraph::new(Text::from(_text)).block(block);
+        callack.render_widget(para, callack.area());
     }
 }
