@@ -1,5 +1,6 @@
 use std::{env, io::{self, Write}, process::exit, time::Duration};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize as style, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::Center}, style::{Style, Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
+use ratatui_textarea::{Key, TextArea};
 use serde::{Deserialize, Serialize};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
@@ -14,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
             eprintln!("Refer to the following Error: {e}");
             exit(-1);
         }
-    };
+    };  
     let _task = _client.make_tcp_con();
     println!("Made Connection with TMBD servers");
     let mut query: String;
@@ -29,11 +30,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         }
     }
     else {
-        print!("Enter query: ");
+        query = "".to_string();
+        ratatui::run(|terminal| 
+        {
+            let mut textarea = TextArea::default();
+            textarea.set_alignment(Alignment::Center);
+            textarea.set_placeholder_text("Enter Movie Query");
+            let block: Block<'_> = Block::bordered().red().title("Enter Query").title_alignment(Center);
+            textarea.set_block(block);
+            loop {
+                let _ = terminal.draw(|frane|
+                    {
+                    let area = frane.area().centered_vertically(ratatui::layout::Constraint::Length(frane.area().height));
+                    frane.render_widget(&textarea,area);
+                });
+
+            let m = match crossterm::event::read().unwrap() {
+                event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press
+                => {
+                    match key_event.code
+                    {
+                        KeyCode::Esc => {exit(-1);}
+                        KeyCode::Enter => {break;}
+                        _ => {textarea.input(key_event);}
+                    }
+                },
+                _ => {}
+            };
+            };
+            query = textarea.lines()[0].to_owned();
+        });
         std::io::stdout().flush()?;
-        query = Helpers::input()?;
     }
-     for mut i in unsafe { query.as_mut_vec() }
+     for i in unsafe { query.as_mut_vec() }
      {
         if *i as char == ' '
         {
