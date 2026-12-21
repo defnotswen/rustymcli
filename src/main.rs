@@ -1,6 +1,6 @@
 use std::{env, io::{self, Write}, process::exit, time::Duration};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::Center}, style::{Style, Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
-use ratatui_textarea::{Key, TextArea};
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style, Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
+use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
@@ -34,18 +34,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         ratatui::run(|terminal| 
         {
             let mut textarea = TextArea::default();
-            textarea.set_alignment(Alignment::Center);
+            textarea.set_alignment(Alignment::Left);
             textarea.set_placeholder_text("Enter Movie Query");
-            let block: Block<'_> = Block::bordered().red().title("Enter Query").title_alignment(Center);
+            textarea.set_style(Style::default());
+            textarea.wrap_mode();
+            let rect = Rect::new(0, 0, 300, 3);
+            let block: Block<'_> = Block::bordered().red().title("Enter Query").title_alignment(HorizontalAlignment::Center);
             textarea.set_block(block);
             loop {
                 let _ = terminal.draw(|frane|
                     {
-                    let area = frane.area().centered_vertically(ratatui::layout::Constraint::Length(frane.area().height));
-                    frane.render_widget(&textarea,area);
-                });
+                        frane.render_widget(&textarea,rect);
+                    });
 
-            let m = match crossterm::event::read().unwrap() {
+            match crossterm::event::read().unwrap() {
                 event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press
                 => {
                     match key_event.code
@@ -73,13 +75,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
     else {println!("By the time of completion of user input ,the request wasnt fullfilled");};
     let a= _client.query(query);
-
     println!("Fired off query to Server");
-    ratatui::run(|f| {
+    ratatui::run(|f| 
+    {
         while !a.is_finished()
-        {
-            Pages::tips(f)
-        }
+        {Pages::tips(f)}
     });
     let mut b = Helpers::parse_data(a.await??.text().await?)?;
     b.fill_url(debug);
@@ -90,8 +90,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
 }
 
 
-
-
 struct Helpers{
     client : reqwest::Client,
     api_key : String,
@@ -99,7 +97,7 @@ struct Helpers{
 }
 impl Helpers
 {
-    fn input() -> Result<String , std::io::Error>
+    fn _input() -> Result<String , std::io::Error>
     {
         let mut _buffer = String::new();
         std::io::stdin().read_line(&mut _buffer)?;
@@ -218,7 +216,7 @@ impl<'a>Pages<'a>
     {
         while !self.quit
         {
-            let _ = term.draw(|callback|{self.draw(callback);});
+            term.draw(|callback|{self.draw(callback)});
             self.handle()?;
         };
         Ok(())
