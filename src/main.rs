@@ -1,5 +1,5 @@
 use std::{env, io::{self, Write}, process::exit, time::Duration};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize, text::{Line, Span, Text}, widgets::{Block, Paragraph}}; 
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, style::Stylize as style, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
 use serde::{Deserialize, Serialize};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
@@ -17,10 +17,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     };
     let _task = _client.make_tcp_con();
     println!("Made Connection with TMBD servers");
-    let query: String;
+    let mut query: String;
     let args: Vec<_> = env::args().collect();
     if args.len() > 1
     {
+        println!("{}" , &args[1]);
         query = args[1].clone();
         if args[2] == "--debug"
         {
@@ -32,12 +33,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         std::io::stdout().flush()?;
         query = Helpers::input()?;
     }
-
+     for mut i in unsafe { query.as_mut_vec() }
+     {
+        if *i as char == ' '
+        {
+            *i = '+' as u8;
+        }
+     }  ;    
+     println!("Query : {}" , &query);
     if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
     else {println!("By the time of completion of user input ,the request wasnt fullfilled");};
     let a= _client.query(query);
 
     println!("Fired off query to Server");
+    ratatui::run(|f| {
+        while !a.is_finished()
+        {
+            Pages::tips(f)
+        }
+    });
     let mut b = Helpers::parse_data(a.await??.text().await?)?;
     b.fill_url(debug);
     println!("Finished filling in URL's for Data");
@@ -199,9 +213,10 @@ impl<'a>Pages<'a>
         {
             KeyCode::Char('q') => 
             {
-                if event::poll(Duration::from_secs(1))?
+                if event::poll(Duration::from_secs(10))?
                 {
-                    self.quit = true;
+                    if !self.popup().unwrap(){};
+                    ()
                 }
             }
             KeyCode::Left =>
@@ -242,7 +257,7 @@ impl<'a>Pages<'a>
         let _id = &page.id;
         let uri = &page.url;
         let _mtype = page.media_type.to_uppercase();
-        let title = ratatui::style::Stylize::red(ratatui::style::Stylize::bold(ratatui::text::Span::from(_title.clone().magenta()).into_centered_line()));
+        let title = ratatui::style::Stylize::red(ratatui::style::Stylize::bold(style::magenta(_title.clone()).into_centered_line()));
         let bottom: ratatui::prelude::Line<'_> = match self.disable_tools
         {
 
@@ -254,8 +269,8 @@ impl<'a>Pages<'a>
                     Span::from(" <Up> ").bold(),
                     Span::from(format!(" Page: {} " , self.page +1 )).red(),
                     Span::from(" <Down> ").bold(),
-                    Span::from(" Show desc").yellow(),
-                    Span::from("< <Right> ").bold().green(),
+                    Span::from(" Show desc ").yellow(),
+                    Span::from(" <Right> ").bold().green(),
                     Span::from(" Next ").bold()
                 ])
             }
@@ -280,7 +295,7 @@ impl<'a>Pages<'a>
                 Line::from(vec!
                     [
                         Span::from("ID: ").bold(),
-                        Span::from(_title)
+                        Span::from(_id.to_string())
                     ])
             ];
         if self.show_desc
@@ -291,12 +306,55 @@ impl<'a>Pages<'a>
         }
         else {
             _text.push(
-                Line::from(vec![Span::from("Overview: ").bold() , Span::from(" Press ").yellow() , Span::from("H").light_red() , Span::from(" For seeing tooltips! ").yellow()
+                Line::from(vec![Span::from("Overview: ").bold() , Span::from(" Press ").yellow() , Span::from("D").light_red() , Span::from(" For seeing descprition! ").yellow()
                 ]).dim()
             );
         }
         _text.push(Line::from(vec![Span::from("URL: ").bold() , Span::from(uri).red().underlined()]));
-        let para = Paragraph::new(Text::from(_text)).block(block);
+        let para = Paragraph::new(Text::from(_text).centered()).block(block).wrap(Wrap { trim: true });
         callack.render_widget(para, callack.area());
     }
+    fn tips(term : &mut DefaultTerminal)
+    {
+        let _ =term.draw(|f|
+            {
+                let tip = "You can Press 'H' to show or Hide additional tooltips .. You can also HOLD Q to exit the app anytime!";
+                let block = Block::bordered().title("While you wait!".red().into_centered_line()).border_set(border::HEAVY_DOUBLE_DASHED);
+                let para = ratatui::widgets::Paragraph::new(Line::from(tip).red().centered()).block(block);
+                f.render_widget(para, f.area());
+            }
+        );
+    }
+    fn popup(self : &mut Self) -> Result < bool , std::io::Error>
+    {
+        ratatui::run(|terminal| {
+            loop 
+            {
+                terminal.draw(|frame|
+                {
+                    let area = frame.area().centered(
+                        ratatui::layout::Constraint::Percentage(50), ratatui::layout::Constraint::Percentage(50));
+                    frame.render_widget(Clear, frame.area());
+                    let text = Line::from(vec![style::red(Span::from("Y")) , Span::from(" : ") , Span::from("Yes")]);
+                    let block = Block::bordered().title(Line::from("Are tou sure you want to quit?").centered()).title_bottom(text.centered());
+                    let _box = Paragraph::new("").block(block);
+                    frame.render_widget(_box, area);
+                } )?;
+                match crossterm::event::read()? {
+                    event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press => 
+                    {
+                        match key_event.code
+                        {
+                            KeyCode::Char('y') => {self.quit = true ; break;}
+                            _ => {}
+                        }
+                    },
+                    _ => {}
+                }
+            };
+            Ok(self.quit)
+        })
+
+    }
 }
+
