@@ -1,5 +1,5 @@
 use std::{env, io::{self, Write}, process::exit};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, cursor::MoveToNextLine, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode::{self}, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
 #[tokio::main]
@@ -18,7 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
             exit(-1);
         }
     };  
-    let _task = _client.make_tcp_con();
+    let _task   = _client.make_tcp_con();
     println!("Made Connection with TMBD servers");
     loop 
     {
@@ -46,8 +46,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
          }  ;    
         ratatui::restore();
         println!("Query : {}" , &query);
-        if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
-        else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
+        // if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
+        // else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
         let a= client.query(query);
         println!("Fired off query to Server");
         ratatui::run(|f| 
@@ -253,28 +253,57 @@ impl<'a>Pages<'a>
             re : false
         }
     }
-    fn run(self : &mut Self , term :&mut  DefaultTerminal) -> Result<(), Box<dyn std::error::Error>>
+    fn run(self : &mut Self , term :&mut  DefaultTerminal) -> Result<(),  std::io::Error>
     {
-        while !self.quit
-        {
-            let _ = term.draw(|callback| {
-                self.draw(callback);
-            });
-            match self.quit_menu
+        while !self.quit{
+            match self.data.results.len() == 0
             {
-                true =>
-                {
-                    self.handle_popup()?;
+                true => {
+                    let _ =term.draw(
+                        |frame|self.error(frame).unwrap())?;
+                    self.handle_no()?;
+                },
+                false =>{
+
+                    let _ = term.draw(|callback| {
+                        let _ = self.draw(callback);
+                    });
+        
+                    match self.quit_menu
+                    {
+                        true =>
+                        {
+                            self.handle_popup()?;
+                        }
+                        false => 
+                        {
+                            self.handle()?;
+                        }
+                    };
                 }
-                false => 
-                {
-                    self.handle()?;
-                }
-            };
-        };
+            }
+                
+            }
         Ok(())
     }
 
+    fn error(self : &mut Self , frame : &mut Frame) -> io::Result<()>
+    {
+        let frown = Line::from(":(").centered();
+        let lines = Line::from("We couldnt find what you were looking for , please come back again later").centered();
+        let text = Text::from(vec![frown ,"".into(), lines ,Line::from("( Would you like to search for another? )").dim().centered()]).centered();
+        let block = Block::bordered().title_bottom(
+            Line::from(vec![" Y : ".white() , "Search again ".green() , " N : ".white() , " Quit ".red()]).centered()
+        ).title(Line::from(" Couldn't find what you were looking for :( ").centered());
+        let widget = Paragraph::new("").block(block);
+        frame.render_widget(widget, frame.area());
+        let mut area = frame.area();
+        area.x = 0;
+        area.y = (area.height / 2) - 3;
+        // area.centered(ratatui::layout::Constraint::Length(area.y), Length(area.x));
+        frame.render_widget(text, area);
+        Ok(())
+    }
     fn handle(self : &mut Self ) -> io::Result<()>
     {
         match crossterm::event::read()?
@@ -399,12 +428,13 @@ impl<'a>Pages<'a>
                 ]).dim()
             );
         }
+        _text.push(Line::from(vec![Span::from("Type : ") , Span::from(&page.media_type).red()]));
         _text.push(Line::from(vec![Span::from("URL: ").bold() , Span::from(uri).red().underlined()]));
         let para = Paragraph::new(Text::from(_text).centered()).block(block).wrap(Wrap { trim: true });
         callack.render_widget(para, callack.area());
         if !self.disable_tools
         {
-            let area = Rect { x: 0 , y : callack.area().height - 3 , width : callack.area().width - 1 , height : 4}.centered_vertically(ratatui::layout::Constraint::Percentage(100));
+            let area = Rect { x: 0 , y : callack.area().height - 3 , width : callack.area().width  , height : 4};
             callack.render_widget(Line::from(vec![Span::from("Press ") , Span::from("<ENTER>").green() , Span::from(" to oepn URL")]).centered().dim() , area);
         }
         if self.quit_menu
@@ -426,7 +456,6 @@ impl<'a>Pages<'a>
     }
     fn popup(self : &mut Self , frame : &mut Frame) -> Result < () , std::io::Error>
     {
-        // let rect = Rect { x:0 ,y:0 , width:30, height:30 };
         let area = frame.area().centered(
         ratatui::layout::Constraint::Percentage(90), ratatui::layout::Constraint::Percentage(90));
         frame.render_widget(ratatui::widgets::Clear, area);
@@ -439,7 +468,26 @@ impl<'a>Pages<'a>
         frame.render_widget(line, area);
         Ok(())
     }
-    fn handle_popup(self : &mut Self) -> Result<() , std::io::Error>
+    fn handle_no(self : &mut Self) -> Result<() , std::io::Error>
+    {
+        match event::read()? 
+        {
+            event::Event::Key(key) =>
+            {
+                match key.code
+                {
+                    KeyCode::Char('y') => {self.quit = true ; self.re = true},
+                    KeyCode::Char('Y') => {self.quit = true ; self.re = true},
+                    KeyCode::Char('n') => self.quit = true,
+                    KeyCode::Char('N') => self.quit = true,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn handle_popup(self: &mut Self) -> Result<() , std::io::Error>
     {
         match event::read()? 
         {
