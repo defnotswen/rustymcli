@@ -1,12 +1,14 @@
-use std::{env, io::{self, Write}, process::exit, time::Duration};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style, Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Clear, Paragraph, Wrap}}; 
+use std::{env, io::{self, Write}, process::exit};
+use ratatui::{DefaultTerminal, Frame, crossterm::{self, cursor::MoveToNextLine, event::{self, KeyCode, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> 
 {  
+    color_eyre::install()?;
     println!("Starting app");
     let mut debug  = false;
+    let mut times = 0;
     let _client = match Helpers::new() {
         Ok(h) => h,
         Err(e) => 
@@ -18,74 +20,52 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
     };  
     let _task = _client.make_tcp_con();
     println!("Made Connection with TMBD servers");
-    let mut query: String;
-    let args: Vec<_> = env::args().collect();
-    if args.len() > 1
+    loop 
     {
-        println!("{}" , &args[1]);
-        query = args[1].clone();
-        if args[2] == "--debug"
+        let client = _client.clone();
+        let mut query: String;
+        let args: Vec<_> = env::args().collect();
+        match args.len()
         {
-            debug = true;
+            0 => {query = "".to_string();Helpers::textbox(&mut query);}
+            1 => {query = "".to_string();Helpers::textbox(&mut query);},
+            2 => if times < 1 {query = args[1].clone()} else {query = "".to_ascii_lowercase();},
+            _ => if times < 1 {
+                query = args[1].clone();
+                if args.iter().any(|f|{f == "--debug"}){debug = true}
+            } else {
+                query = " ".to_ascii_lowercase();
+            },
         }
-    }
-    else {
-        query = "".to_string();
-        ratatui::run(|terminal| 
+         for chr in unsafe { query.as_mut_vec() }
+         {
+            if *chr as char == ' '
+            {
+                *chr = '+' as u8;
+            }
+         }  ;    
+        ratatui::restore();
+        println!("Query : {}" , &query);
+        if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
+        else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
+        let a= client.query(query);
+        println!("Fired off query to Server");
+        ratatui::run(|f| 
         {
-            let mut textarea = TextArea::default();
-            textarea.set_alignment(Alignment::Left);
-            textarea.set_placeholder_text("Enter Movie Query");
-            textarea.set_style(Style::default());
-            textarea.wrap_mode();
-            let rect = Rect::new(0, 0, 300, 3);
-            let block: Block<'_> = Block::bordered().red().title("Enter Query").title_alignment(HorizontalAlignment::Center);
-            textarea.set_block(block);
-            loop {
-                let _ = terminal.draw(|frane|
-                    {
-                        frane.render_widget(&textarea,rect);
-                    });
-
-            match crossterm::event::read().unwrap() {
-                event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press
-                => {
-                    match key_event.code
-                    {
-                        KeyCode::Esc => {exit(-1);}
-                        KeyCode::Enter => {break;}
-                        _ => {textarea.input(key_event);}
-                    }
-                },
-                _ => {}
-            };
-            };
-            query = textarea.lines()[0].to_owned();
+            while !a.is_finished()
+            {Pages::tips(f)}
         });
-        std::io::stdout().flush()?;
-    }
-     for i in unsafe { query.as_mut_vec() }
-     {
-        if *i as char == ' '
+        let mut data = Helpers::parse_data(&mut a.await??.text().await?)?;
+        data.fill_url(debug);
+        println!("Finished filling in URL's for Data");
+        let mut pages = Pages::new(&data);
+        let _ = ratatui::run(|terminal| pages.run(terminal));
+        if !pages.re
         {
-            *i = '+' as u8;
+            break;
         }
-     }  ;    
-     println!("Query : {}" , &query);
-    if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
-    else {println!("By the time of completion of user input ,the request wasnt fullfilled");};
-    let a= _client.query(query);
-    println!("Fired off query to Server");
-    ratatui::run(|f| 
-    {
-        while !a.is_finished()
-        {Pages::tips(f)}
-    });
-    let mut b = Helpers::parse_data(a.await??.text().await?)?;
-    b.fill_url(debug);
-    println!("Finished filling in URL's for Data");
-    let mut pages = Pages::new(&b);
-    let _ = ratatui::run(|terminal| pages.run(terminal));
+        else{times+=1;}
+    }
     Ok(())
 }
 
@@ -97,6 +77,7 @@ struct Helpers{
 }
 impl Helpers
 {
+    //For CLI mode only
     fn _input() -> Result<String , std::io::Error>
     {
         let mut _buffer = String::new();
@@ -104,6 +85,7 @@ impl Helpers
         let _ = _buffer.trim();
         Ok(_buffer)
     }
+
     fn new() -> Result<Self , dotenv::Error>
     {
        Ok
@@ -116,6 +98,15 @@ impl Helpers
             }
         )
     }
+    fn clone(self :  &Self) -> Self
+    {
+        Self
+        {
+            client : self.client.clone(),
+            api_key : self.api_key.clone(),
+            base_url : self.base_url.clone()
+        }
+    }
     fn get_uri() -> Result<std::string::String, dotenv::Error>
     {dotenv::var("BASE_URL")}
     fn get_key() -> Result<std::string::String, dotenv::Error>
@@ -123,10 +114,18 @@ impl Helpers
     fn make_tcp_con(self : &Self) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>>
     {
         println!("Initialisng Con with TMBD API");
-        tokio::spawn(self.client.get(self.base_url.clone()).header("Connection", "keep-alive").send())
+        tokio::spawn(
+             {
+                 println!("Sent Request");
+                 let a = self.client.get(self.base_url.clone()).header("Connection", "keep-alive").send();
+                 println!("Finished sending request");
+                a
+            }
+        )
     }
-    fn parse_data(_a : String) -> Result<Data , serde_json::Error>
+    fn parse_data(_a : &mut String) -> Result<Data , serde_json::Error>
     {
+        println!("{}" , _a);
         let data:Result<Data, serde_json::Error> =  serde_json::from_str(&_a);
         match data
         {
@@ -142,6 +141,44 @@ impl Helpers
         tokio::spawn(
             self.client.get(full_query).header("Authorization", self.api_key).send()
         )
+    }
+    fn textbox (query : &mut String) -> ()
+    {
+        ratatui::run(|terminal| 
+            {
+                let mut textarea = TextArea::default();
+                textarea.set_alignment(Alignment::Left);
+                textarea.set_placeholder_text("Enter Movie Query");
+                textarea.set_style(Style::default());
+                textarea.wrap_mode();
+                let rect = Rect::new(0, 0, 300, 3);
+                let block: Block<'_> = Block::bordered().red().title("Enter Query").title_alignment(HorizontalAlignment::Center);
+                textarea.set_block(block);
+                loop {
+                    let _ = terminal.draw(|frane|
+                        {
+                            frane.render_widget(&textarea,rect);
+                        });
+    
+                match crossterm::event::read().unwrap() {
+                    event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press
+                    => {
+                        match key_event.code
+                        {
+                            KeyCode::Esc => {
+                                ratatui::restore();
+                                exit(-1);
+                            }
+                            KeyCode::Enter => {break;}
+                            _ => {textarea.input(key_event);}
+                        }
+                    },
+                    _ => {}
+                };
+                };
+                *query = textarea.lines()[0].clone();
+            }
+            );
     }
 }
 #[derive(Serialize , Deserialize , Debug)]
@@ -197,7 +234,9 @@ struct Pages<'a>
     max_page: i32,
     show_desc : bool,
     quit: bool,
-    disable_tools : bool
+    quit_menu : bool,
+    disable_tools : bool,
+    re : bool,
 }
 impl<'a>Pages<'a>
 {
@@ -209,15 +248,29 @@ impl<'a>Pages<'a>
             max_page: data.results.len() as i32,
             show_desc: false,
             quit: false,
-            disable_tools : false
+            quit_menu : false,
+            disable_tools : false,
+            re : false
         }
     }
     fn run(self : &mut Self , term :&mut  DefaultTerminal) -> Result<(), Box<dyn std::error::Error>>
     {
         while !self.quit
         {
-            term.draw(|callback|{self.draw(callback)});
-            self.handle()?;
+            let _ = term.draw(|callback| {
+                self.draw(callback);
+            });
+            match self.quit_menu
+            {
+                true =>
+                {
+                    self.handle_popup()?;
+                }
+                false => 
+                {
+                    self.handle()?;
+                }
+            };
         };
         Ok(())
     }
@@ -240,10 +293,14 @@ impl<'a>Pages<'a>
         {
             KeyCode::Char('q') => 
             {
-                if event::poll(Duration::from_secs(10))?
                 {
-                    if !self.popup().unwrap(){};
-                    ()
+                    self.quit_menu =  !self.quit_menu;
+                }
+            }            
+            KeyCode::Char('Q') => 
+            {
+                {
+                    self.quit_menu =  !self.quit_menu;
                 }
             }
             KeyCode::Left =>
@@ -262,21 +319,26 @@ impl<'a>Pages<'a>
                 }
                 self.page+=1;
             }
-            KeyCode::Char('d') =>
-            {
-                self.show_desc = !self.show_desc;
-            }
+            KeyCode::Char('d') => self.show_desc = !self.show_desc,
+            KeyCode::Char('D') => self.show_desc = !self.show_desc,
             KeyCode::Down =>
             {
                 self.show_desc = true;
             }
             KeyCode::Up => self.show_desc = false,
             KeyCode::Char('h') =>self.disable_tools = !self.disable_tools,
+            KeyCode::Char('H') =>self.disable_tools = !self.disable_tools,
+            KeyCode::Enter =>
+            {
+                webbrowser::open(&self.data.results[self.page as usize].url)?;
+            }
+            KeyCode::Char('r') => {self.re = true;self.quit=true;ratatui::restore();},
+            KeyCode::Char('R') => {self.re = true;self.quit=true;ratatui::restore();},
             _ => ()
         }
         Ok(())
     }
-    fn draw(self : &mut Self ,callack : &mut Frame )
+    fn draw(self : &mut Self ,callack : &mut Frame ) -> Result<() , std::io::Error>
     {
         let page = &self.data.results[self.page as usize];
         let _title = &page.title.clone();
@@ -290,22 +352,22 @@ impl<'a>Pages<'a>
 
             false => {
                 ratatui::text::Line::from(vec![
-                    Span::from(" Prev ").bold(),
+                    Span::from(" <Prev> ").bold(),
                     Span::from(" <Left> ").bold().green(),
-                    Span::from(" Hide desc ").yellow(),
+                    Span::from(" <Hide desc> ").yellow(),
                     Span::from(" <Up> ").bold(),
                     Span::from(format!(" Page: {} " , self.page +1 )).red(),
                     Span::from(" <Down> ").bold(),
-                    Span::from(" Show desc ").yellow(),
+                    Span::from(" <Show desc> ").yellow(),
                     Span::from(" <Right> ").bold().green(),
-                    Span::from(" Next ").bold()
+                    Span::from(" <Next> ").bold()
                 ])
             }
             true => {
                 ratatui::text::Line::from(vec![
                     Span::from(" <Left> ").bold().green(),
                     Span::from(format!(" Page: {} " , self.page +1 )).red(),
-                    Span::from("< <Right> ").bold().green(),
+                    Span::from(" <Right> ").bold().green(),
                 ])
             },
         };
@@ -340,6 +402,16 @@ impl<'a>Pages<'a>
         _text.push(Line::from(vec![Span::from("URL: ").bold() , Span::from(uri).red().underlined()]));
         let para = Paragraph::new(Text::from(_text).centered()).block(block).wrap(Wrap { trim: true });
         callack.render_widget(para, callack.area());
+        if !self.disable_tools
+        {
+            let area = Rect { x: 0 , y : callack.area().height - 3 , width : callack.area().width - 1 , height : 4}.centered_vertically(ratatui::layout::Constraint::Percentage(100));
+            callack.render_widget(Line::from(vec![Span::from("Press ") , Span::from("<ENTER>").green() , Span::from(" to oepn URL")]).centered().dim() , area);
+        }
+        if self.quit_menu
+        {
+            self.popup(callack)?;
+        }
+        Ok(())
     }
     fn tips(term : &mut DefaultTerminal)
     {
@@ -352,36 +424,41 @@ impl<'a>Pages<'a>
             }
         );
     }
-    fn popup(self : &mut Self) -> Result < bool , std::io::Error>
+    fn popup(self : &mut Self , frame : &mut Frame) -> Result < () , std::io::Error>
     {
-        ratatui::run(|terminal| {
-            loop 
+        // let rect = Rect { x:0 ,y:0 , width:30, height:30 };
+        let area = frame.area().centered(
+        ratatui::layout::Constraint::Percentage(90), ratatui::layout::Constraint::Percentage(90));
+        frame.render_widget(ratatui::widgets::Clear, area);
+        let text = Line::from(vec![style::red(Span::from(" <Y> ")) , Span::from(": Yes") , Span::from(" | "), Span::from("No : "), Span::from(" <N> " ).red()]);
+        let line = Line::from("Do you REALLY wish to exit?").centered().red();
+        let block = Block::bordered().title(Line::from("Confirm").centered()).title_bottom(text.centered()).title(Line::from("-- [] X").right_aligned().red());
+        let _box = Paragraph::new("").block(block);
+        frame.render_widget(_box, area);
+        let area = frame.area().centered(ratatui::layout::Constraint::Percentage(50), ratatui::layout::Constraint::Percentage(10));
+        frame.render_widget(line, area);
+        Ok(())
+    }
+    fn handle_popup(self : &mut Self) -> Result<() , std::io::Error>
+    {
+        match event::read()? 
+        {
+            event::Event::Key(key) =>
             {
-                terminal.draw(|frame|
+                match key.code
                 {
-                    let area = frame.area().centered(
-                        ratatui::layout::Constraint::Percentage(50), ratatui::layout::Constraint::Percentage(50));
-                    frame.render_widget(Clear, frame.area());
-                    let text = Line::from(vec![style::red(Span::from("Y")) , Span::from(" : ") , Span::from("Yes")]);
-                    let block = Block::bordered().title(Line::from("Are tou sure you want to quit?").centered()).title_bottom(text.centered());
-                    let _box = Paragraph::new("").block(block);
-                    frame.render_widget(_box, area);
-                } )?;
-                match crossterm::event::read()? {
-                    event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press => 
-                    {
-                        match key_event.code
-                        {
-                            KeyCode::Char('y') => {self.quit = true ; break;}
-                            _ => {}
-                        }
-                    },
+                    KeyCode::Char('y') => {self.quit = true ; self.re = false},
+                    KeyCode::Char('n') => self.quit_menu = false,
+                    KeyCode::Char('Y') => self.quit = true,
+                    KeyCode::Char('N') => self.quit_menu = false,
+                    KeyCode::Char('q') => self.quit_menu = false,                    
+                    KeyCode::Char('Q') => self.quit_menu = false,
                     _ => {}
                 }
-            };
-            Ok(self.quit)
-        })
-
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
