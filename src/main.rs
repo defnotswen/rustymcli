@@ -1,11 +1,28 @@
-use std::{env, io::{self, Write}, process::exit};
+use std::{env, io::{self, Write}, panic::PanicHookInfo, process::exit};
 use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode::{self}, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> 
+async fn main()
+{
+    match second_main().await
+    {
+        Ok(_) => {},
+        Err(e) => {
+            ratatui::run(|terminal|Pages::rum_emergency(terminal, &*e));
+            println!("{e:#?}");
+        }
+    };
+}
+async fn second_main() -> Result<(), Box<dyn std::error::Error>> 
 {  
     color_eyre::install()?;
+    std::panic::set_hook(Box::new(|f| 
+        {
+            println!("Uncounted for Error {f}");
+        }
+    ));
     println!("Starting app");
     let mut debug  = false;
     let mut times = 0;
@@ -27,8 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
         let args: Vec<_> = env::args().collect();
         match args.len()
         {
-            0 => {query = "".to_string();Helpers::textbox(&mut query);}
-            1 => {query = "".to_string();Helpers::textbox(&mut query);},
+            0 => {query = "".to_string();let _ = Helpers::textbox(&mut query);}
+            1 => {query = "".to_string();let _ = Helpers::textbox(&mut query);},
             2 => if times < 1 {query = args[1].clone()} else {query = "".to_ascii_lowercase();},
             _ => if times < 1 {
                 query = args[1].clone();
@@ -46,8 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>>
          }  ;    
         ratatui::restore();
         println!("Query : {}" , &query);
-        // if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
-        // else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
+        if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
+        else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
         let a= client.query(query);
         println!("Fired off query to Server");
         ratatui::run(|f| 
@@ -142,7 +159,7 @@ impl Helpers
             self.client.get(full_query).header("Authorization", self.api_key).send()
         )
     }
-    fn textbox (query : &mut String) -> ()
+    fn textbox (query : &mut String) -> Result<() , std::io::Error>
     {
         ratatui::run(|terminal| 
             {
@@ -159,26 +176,27 @@ impl Helpers
                         {
                             frane.render_widget(&textarea,rect);
                         });
-    
-                match crossterm::event::read().unwrap() {
-                    event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press
-                    => {
-                        match key_event.code
+                    match crossterm::event::read()?
+                    {
+                        event::Event::Key(key_event) if key_event.kind == KeyEventKind::Press => 
                         {
-                            KeyCode::Esc => {
-                                ratatui::restore();
-                                exit(-1);
+                            match key_event.code
+                            {
+                                KeyCode::Esc => {
+                                    ratatui::restore();
+                                    exit(-1);
+                                }
+                                KeyCode::Enter => {break;}
+                                _ => {textarea.input(key_event);}
                             }
-                            KeyCode::Enter => {break;}
-                            _ => {textarea.input(key_event);}
-                        }
-                    },
-                    _ => {}
-                };
+                        },
+                        _ => {}
+                    };
                 };
                 *query = textarea.lines()[0].clone();
+                Ok(())
             }
-            );
+            )
     }
 }
 #[derive(Serialize , Deserialize , Debug)]
@@ -253,14 +271,43 @@ impl<'a>Pages<'a>
             re : false
         }
     }
+    fn rum_emergency<T: std::error::Error>(terminal : &mut DefaultTerminal , e : T)
+    {
+        loop
+        {
+            let _ = terminal.draw(|frame|
+                {
+                    let text = Line::from("An unexpected Error has occured!");
+                    let refer = Line::from("Refer to the Error below: ");
+                    let error = Line::from(e.to_string().to_owned().to_uppercase()).red();
+                    let para_in_middle = Text::from(vec![text,refer,error , Line::from("you can close the app to see the full error").dim()]).centered();
+                    let block = Block::bordered().title(Line::from(" Error ").red().centered()).title_bottom(Line::from(" Enter ANY Key to Exit ").centered());
+                    frame.render_widget(block, frame.area());
+                    let mut area = frame.area();
+                    area.y = (area.height/2) - 2;
+                    area.width = 300;
+                    frame.render_widget(para_in_middle, area);
+                }
+            );
+            match crossterm::event::read().unwrap()
+                {
+                    event::Event::Key(_) => {break;},
+                    event::Event::Mouse(_) => {break;},
+                    _ => {}
+                }
+        }
+    }
     fn run(self : &mut Self , term :&mut  DefaultTerminal) -> Result<(),  std::io::Error>
     {
         while !self.quit{
             match self.data.results.len() == 0
             {
                 true => {
-                    let _ =term.draw(
-                        |frame|self.error(frame).unwrap())?;
+                    let _a = term.try_draw
+                    (
+                        |frame|
+                            self.error(frame)
+                    )?;
                     self.handle_no()?;
                 },
                 false =>{
@@ -287,7 +334,7 @@ impl<'a>Pages<'a>
         Ok(())
     }
 
-    fn error(self : &mut Self , frame : &mut Frame) -> io::Result<()>
+    fn error(self : &mut Self , frame : &mut Frame) -> Result<() , std::io::Error>
     {
         let frown = Line::from(":(").centered();
         let lines = Line::from("We couldnt find what you were looking for , please come back again later").centered();
@@ -447,10 +494,14 @@ impl<'a>Pages<'a>
     {
         let _ =term.draw(|f|
             {
-                let tip = "You can Press 'H' to show or Hide additional tooltips .. You can also HOLD Q to exit the app anytime!";
+                let tip = Line::from("You can Press 'H' to show or Hide additional tooltips .. You can also HOLD Q to exit the app anytime!").centered().red();
                 let block = Block::bordered().title("While you wait!".red().into_centered_line()).border_set(border::HEAVY_DOUBLE_DASHED);
-                let para = ratatui::widgets::Paragraph::new(Line::from(tip).red().centered()).block(block);
+                let para = ratatui::widgets::Paragraph::new("").block(block).wrap(Wrap{ trim : true});
                 f.render_widget(para, f.area());
+                let mut area = f.area();
+                area.y = area.height / 2;
+                area.x = 1;
+                f.render_widget(tip, area);
             }
         );
     }
