@@ -12,18 +12,13 @@ async fn main()
         Err(e) => {
             ratatui::run(|terminal|Pages::rum_emergency(terminal, &*e));
             println!("{e:#?}");
+            ratatui::restore();
         }
     };
 }
 async fn second_main() -> Result<(), Box<dyn std::error::Error>> 
-{  
-    color_eyre::install()?;
-    std::panic::set_hook(Box::new(|f| 
-        {
-            println!("Uncounted for Error {f}");
-        }
-    ));
-    println!("Starting app");
+{
+    // println!("Starting app");
     let mut debug  = false;
     let mut times = 0;
     let _client = match Helpers::new() {
@@ -36,7 +31,7 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
         }
     };  
     let _task   = _client.make_tcp_con();
-    println!("Made Connection with TMBD servers");
+    // println!("Made Connection with TMBD servers");
     loop 
     {
         let client = _client.clone();
@@ -63,10 +58,10 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
          }  ;    
         ratatui::restore();
         println!("Query : {}" , &query);
-        if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
-        else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
+        // if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
+        // else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
         let a= client.query(query);
-        println!("Fired off query to Server");
+        // println!("Fired off query to Server");
         ratatui::run(|f| 
         {
             while !a.is_finished()
@@ -74,7 +69,7 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
         });
         let mut data = Helpers::parse_data(&mut a.await??.text().await?)?;
         data.fill_url(debug);
-        println!("Finished filling in URL's for Data");
+        // println!("Finished filling in URL's for Data");
         let mut pages = Pages::new(&data);
         let _ = ratatui::run(|terminal| pages.run(terminal));
         if !pages.re
@@ -130,19 +125,18 @@ impl Helpers
     {dotenv::var("TMDB_API_KEY")}
     fn make_tcp_con(self : &Self) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>>
     {
-        println!("Initialisng Con with TMBD API");
+        // println!("Initialisng Con with TMBD API");
         tokio::spawn(
              {
-                 println!("Sent Request");
-                 let a = self.client.get(self.base_url.clone()).header("Connection", "keep-alive").send();
-                 println!("Finished sending request");
-                a
+                //  println!("Sent Request");
+                  self.client.get(self.base_url.clone()).header("Connection", "keep-alive").send()
+                //  println!("Finished sending request");
             }
         )
     }
     fn parse_data(_a : &mut String) -> Result<Data , serde_json::Error>
     {
-        println!("{}" , _a);
+        // println!("{}" , _a);
         let data:Result<Data, serde_json::Error> =  serde_json::from_str(&_a);
         match data
         {
@@ -152,9 +146,9 @@ impl Helpers
     }
     fn query(self : Self ,_query : String) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>> 
     {
-        println!("Trying to make a request");
+        // println!("Trying to make a request");
         let full_query = self.base_url + "/3/search/multi?query=" + &_query.trim_end() + "&include_adult=false";
-        println!("Url => {}" , full_query);
+        // println!("Url => {}" , full_query);
         tokio::spawn(
             self.client.get(full_query).header("Authorization", self.api_key).send()
         )
@@ -230,7 +224,7 @@ impl Data
             {
                 i.url = i.url.to_owned() + "-1-1";
             }
-            println!("{}" ,&i.url);
+            // println!("{}" ,&i.url);
         }
         self.total_results = self.results.len() as i32;
         if debug
@@ -239,7 +233,7 @@ impl Data
             {
                 print!("Title: {} \nID: {} \nOverview: {} \nUrl: {}" , i.title , i.id , i.overview , i.url);
                 std::io::stdout().flush().unwrap();
-                println!("\n\n");
+                // println!("\n\n");
             }
         }
     }
@@ -560,4 +554,3 @@ impl<'a>Pages<'a>
         Ok(())
     }
 }
-
