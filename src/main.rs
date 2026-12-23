@@ -1,8 +1,7 @@
-use std::{env, io::{self, Write}, panic::PanicHookInfo, process::exit};
+use std::{env, io::{self, Write}, process::exit};
 use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode::{self}, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
-
 #[tokio::main]
 async fn main()
 {
