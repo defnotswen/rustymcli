@@ -1,7 +1,14 @@
 use std::{env, io::{self, Write}, process::exit};
-use ratatui::{DefaultTerminal, Frame, crossterm::{self, event::{self, KeyCode::{self}, KeyEvent, KeyEventKind}}, layout::{Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
+use ratatui::
+{DefaultTerminal, Frame,
+     crossterm::
+     {self, event::
+    {   self, KeyCode::{self}, KeyEvent, KeyEventKind}}, 
+    layout::
+    {Alignment, HorizontalAlignment::{self}, Rect}, style::{Style , Stylize as style}, symbols::border, text::{Line, Span, Text}, widgets::{Block, Paragraph, Wrap}}; 
 use ratatui_textarea::TextArea;
-use serde::{Deserialize, Serialize};
+use serde::
+    {Deserialize, Serialize};
 #[tokio::main]
 async fn main()
 {
@@ -56,7 +63,7 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
             }
          }  ;    
         ratatui::restore();
-        println!("Query : {}" , &query);
+        // println!("Query : {}" , &query);
         // if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
         // else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
         let a= client.query(query);
@@ -64,7 +71,30 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
         ratatui::run(|f| 
         {
             while !a.is_finished()
-            {Pages::tips(f)}
+            {
+                Pages::tips(f);
+                match crossterm::event::read().unwrap()
+                {
+                    event::Event::Key(key_event) => 
+                    {
+                        match key_event.code
+                        {
+                            KeyCode::Char('q') =>
+                            {
+                                ratatui::restore();
+                                exit(-1);
+                            }                             
+                            KeyCode::Char('Q') =>
+                            {
+                                ratatui::restore();
+                                exit(-1);
+                            } 
+                            _ => {},
+                        }
+                    },
+                    _ => {}
+                }
+            }
         });
         let mut data = Helpers::parse_data(&mut a.await??.text().await?)?;
         data.fill_url(debug);
@@ -488,7 +518,7 @@ impl<'a>Pages<'a>
         let _ =term.draw(|f|
             {
                 let tip = Line::from("You can Press 'H' to show or Hide additional tooltips .. You can also HOLD Q to exit the app anytime!").centered().red();
-                let block = Block::bordered().title("While you wait!".red().into_centered_line()).border_set(border::HEAVY_DOUBLE_DASHED);
+                let block = Block::bordered().title(" While you wait! ".red().into_centered_line()).border_set(border::HEAVY_DOUBLE_DASHED).title_bottom(Line::from(" Press <Q> to exit ").centered());
                 let para = ratatui::widgets::Paragraph::new("").block(block).wrap(Wrap{ trim : true});
                 f.render_widget(para, f.area());
                 let mut area = f.area();
