@@ -24,20 +24,16 @@ async fn main()
 }
 async fn second_main() -> Result<(), Box<dyn std::error::Error>> 
 {
-    // println!("Starting app");
     let mut debug  = false;
     let mut times = 0;
     let _client = match Helpers::new() {
-        Ok(h) => h,
-        Err(e) => 
+        Ok(h) => Ok(h),
+        Err(_) => 
         {
-            eprintln!("An Error occured trying to read .env file for values 'TMDB_API_KEY' and 'BASE_URl' , Please check hat all three of these exist in the root directory of the project or executable");
-            eprintln!("Refer to the following Error: {e}");
-            exit(-1);
+            Err("An Error occured trying to read .env file for values 'TMDB_API_KEY' and 'BASE_URl' , Please check that all three of these exist in the root directory of the project or executable".to_string())
         }
-    };  
+    }?;  
     let _task   = _client.make_tcp_con();
-    // println!("Made Connection with TMBD servers");
     loop 
     {
         let client = _client.clone();
@@ -63,11 +59,7 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
             }
          }  ;    
         ratatui::restore();
-        // println!("Query : {}" , &query);
-        // if _task.is_finished(){println!("Finished Establishing TCP connection before search");}
-        // else {println!("By the time of completion of user input ,the request wasnt fullfilled , Maybe itll finish while doing the query");};
-        let a= client.query(query);
-        // println!("Fired off query to Server");
+        let a= client.query(query , debug);
         ratatui::run(|f| 
         {
             while !a.is_finished()
@@ -96,9 +88,9 @@ async fn second_main() -> Result<(), Box<dyn std::error::Error>>
                 }
             }
         });
-        let mut data = Helpers::parse_data(&mut a.await??.text().await?)?;
+        ratatui::restore();
+        let mut data = Helpers::parse_data(&mut a.await??.text().await? , debug)?;
         data.fill_url(debug);
-        // println!("Finished filling in URL's for Data");
         let mut pages = Pages::new(&data);
         let _ = ratatui::run(|terminal| pages.run(terminal));
         if !pages.re
@@ -134,7 +126,7 @@ impl Helpers
             Self
             {
                 client : reqwest::Client::new(),
-                api_key : Self::get_key()?,
+                api_key : "Bearer ".to_owned() + &Self::get_key()?,
                 base_url : Self::get_uri()?
             }
         )
@@ -154,18 +146,15 @@ impl Helpers
     {dotenv::var("TMDB_API_KEY")}
     fn make_tcp_con(self : &Self) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>>
     {
-        // println!("Initialisng Con with TMBD API");
         tokio::spawn(
              {
-                //  println!("Sent Request");
                   self.client.get(self.base_url.clone()).header("Connection", "keep-alive").send()
-                //  println!("Finished sending request");
             }
         )
     }
-    fn parse_data(_a : &mut String) -> Result<Data , serde_json::Error>
+    fn parse_data(_a : &mut String , debug : bool) -> Result<Data , serde_json::Error>
     {
-        // println!("{}" , _a);
+        if debug{println!("{}" , _a);}
         let data:Result<Data, serde_json::Error> =  serde_json::from_str(&_a);
         match data
         {
@@ -173,11 +162,13 @@ impl Helpers
             Err(e) => Err(e)
         }
     }
-    fn query(self : Self ,_query : String) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>> 
+    fn query(self : Self ,_query : String , debug : bool) -> tokio::task::JoinHandle<Result<reqwest::Response, reqwest::Error>> 
     {
-        // println!("Trying to make a request");
         let full_query = self.base_url + "/3/search/multi?query=" + &_query.trim_end() + "&include_adult=false";
-        // println!("Url => {}" , full_query);
+        if debug
+        {
+            println!("Url => {}" , full_query);
+        }
         tokio::spawn(
             self.client.get(full_query).header("Authorization", self.api_key).send()
         )
